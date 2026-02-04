@@ -1,0 +1,1372 @@
+# Workshop Control Tower - DAX Measures Library
+## Complete Reference Guide
+
+---
+
+## TABLE OF CONTENTS
+1. Job Flow & Volume Metrics
+2. Time & TAT Metrics
+3. Quality & Rework Metrics
+4. Cost & Financial Metrics
+5. Reliability & Failure Metrics
+6. Resource Utilization Metrics
+7. Inventory & Parts Metrics
+8. Time Intelligence Measures
+9. Conditional Formatting Helpers
+10. Advanced Analytics Measures
+
+---
+
+## 1. JOB FLOW & VOLUME METRICS
+
+### Total Jobs
+```dax
+Total Jobs = 
+DISTINCTCOUNT(Dim_Job[job_id])
+```
+
+### Active Jobs
+```dax
+Active Jobs = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_Job[job_id]),
+    Dim_Job[job_status] <> "DISPATCHED"
+)
+```
+
+### Jobs in Current State
+```dax
+Jobs in Current State = 
+COUNTROWS(
+    FILTER(
+        Dim_Job,
+        Dim_Job[current_state_id] = SELECTEDVALUE(Dim_WorkshopState[state_id])
+    )
+)
+```
+
+### Daily Intake
+```dax
+Daily Intake = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_Job[job_id]),
+    Dim_Date[full_date] = TODAY()
+)
+```
+
+### Daily Dispatch
+```dax
+Daily Dispatch = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_Job[job_id]),
+    Dim_Job[actual_dispatch_date] = TODAY(),
+    Dim_WorkshopState[state_name] = "DISPATCH"
+)
+```
+
+### WIP Count
+```dax
+WIP Count = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_Job[job_id]),
+    Dim_WorkshopState[state_category] = "Execution"
+)
+```
+
+### Intake vs Dispatch Delta
+```dax
+Intake vs Dispatch Delta = 
+[Daily Intake] - [Daily Dispatch]
+```
+
+### Weekly Throughput
+```dax
+Weekly Throughput = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_Job[job_id]),
+    Dim_Job[actual_dispatch_date] >= TODAY() - 7,
+    Dim_Job[actual_dispatch_date] <= TODAY()
+)
+```
+
+### Jobs by Priority (High Priority)
+```dax
+High Priority Jobs = 
+CALCULATE(
+    [Active Jobs],
+    Dim_Job[priority] = "High"
+)
+```
+
+### Emergency Jobs
+```dax
+Emergency Jobs = 
+CALCULATE(
+    [Active Jobs],
+    Dim_Job[priority] = "Emergency"
+)
+```
+
+### Jobs Past Promised Date
+```dax
+Jobs Past Due = 
+CALCULATE(
+    [Active Jobs],
+    Dim_Job[promised_date] < TODAY()
+)
+```
+
+---
+
+## 2. TIME & TAT METRICS
+
+### Average Time per State
+```dax
+Avg Time per State = 
+AVERAGE(Fact_JobStateLog[state_hours])
+```
+
+### Total TAT (Turnaround Time)
+```dax
+Total TAT = 
+VAR JobStart = 
+    CALCULATE(
+        MIN(Fact_JobStateLog[change_timestamp]),
+        Dim_WorkshopState[state_code] = "NOTIFIED"
+    )
+VAR JobEnd = 
+    CALCULATE(
+        MAX(Fact_JobStateLog[change_timestamp]),
+        Dim_WorkshopState[state_code] = "DISPATCH"
+    )
+RETURN
+DIVIDE(
+    DATEDIFF(JobStart, JobEnd, HOUR),
+    24,
+    BLANK()
+)
+```
+
+### MTTR (Mean Time To Repair)
+```dax
+MTTR = 
+AVERAGEX(
+    VALUES(Dim_Job[job_id]),
+    [Total TAT]
+)
+```
+
+### Target TAT
+```dax
+Target TAT = 
+SWITCH(
+    SELECTEDVALUE(Dim_Job[job_type]),
+    "Minor Repair", 48,
+    "Major Overhaul", 168,
+    "Component Rebuild", 120,
+    "Inspection", 24,
+    72  // Default
+)
+```
+
+### TAT Variance
+```dax
+TAT Variance = 
+[Total TAT] - [Target TAT]
+```
+
+### TAT Performance %
+```dax
+TAT Performance % = 
+VAR MeetingSLA = 
+    CALCULATE(
+        DISTINCTCOUNT(Dim_Job[job_id]),
+        [Total TAT] <= [Target TAT]
+    )
+VAR TotalJobs = DISTINCTCOUNT(Dim_Job[job_id])
+RETURN
+DIVIDE(MeetingSLA, TotalJobs, 0)
+```
+
+### SLA Breach Count
+```dax
+SLA Breaches = 
+CALCULATE(
+    COUNT(Fact_JobStateLog[log_id]),
+    Fact_JobStateLog[is_sla_breach] = TRUE()
+)
+```
+
+### SLA Breach Rate
+```dax
+SLA Breach Rate = 
+DIVIDE(
+    [SLA Breaches],
+    COUNT(Fact_JobStateLog[log_id]),
+    0
+)
+```
+
+### Time in Current State
+```dax
+Time in Current State = 
+VAR LastChange = 
+    CALCULATE(
+        MAX(Fact_JobStateLog[change_timestamp]),
+        FILTER(
+            ALL(Fact_JobStateLog),
+            Fact_JobStateLog[job_id] = SELECTEDVALUE(Dim_Job[job_id])
+        )
+    )
+RETURN
+DIVIDE(
+    DATEDIFF(LastChange, NOW(), HOUR),
+    24,
+    BLANK()
+)
+```
+
+### Avg Diagnostic Time
+```dax
+Avg Diagnostic Time = 
+CALCULATE(
+    [Avg Time per State],
+    Dim_WorkshopState[state_code] = "DIAGNOSIS"
+)
+```
+
+### Avg Approval Time
+```dax
+Avg Approval Time = 
+CALCULATE(
+    [Avg Time per State],
+    Dim_WorkshopState[state_code] = "APPROVAL"
+)
+```
+
+### Avg Parts Wait Time
+```dax
+Avg Parts Wait Time = 
+CALCULATE(
+    [Avg Time per State],
+    Dim_WorkshopState[state_code] = "PROCUREMENT"
+)
+```
+
+### Avg Repair Time
+```dax
+Avg Repair Time = 
+CALCULATE(
+    [Avg Time per State],
+    Dim_WorkshopState[state_code] IN {"DISASSEMBLY", "REPAIR", "ASSEMBLY"}
+)
+```
+
+### Avg QA Time
+```dax
+Avg QA Time = 
+CALCULATE(
+    [Avg Time per State],
+    Dim_WorkshopState[state_code] = "QA_TEST"
+)
+```
+
+### Longest Job in System
+```dax
+Longest Job TAT = 
+MAXX(
+    VALUES(Dim_Job[job_id]),
+    [Total TAT]
+)
+```
+
+### Shortest Job TAT
+```dax
+Shortest Job TAT = 
+MINX(
+    VALUES(Dim_Job[job_id]),
+    [Total TAT]
+)
+```
+
+### Median TAT
+```dax
+Median TAT = 
+MEDIAN(Fact_JobStateLog[state_hours])
+```
+
+### TAT Percentile 90th
+```dax
+TAT P90 = 
+PERCENTILE.INC(Fact_JobStateLog[state_hours], 0.90)
+```
+
+---
+
+## 3. QUALITY & REWORK METRICS
+
+### Rework Rate
+```dax
+Rework Rate = 
+VAR ReworkJobs = 
+    CALCULATE(
+        DISTINCTCOUNT(Fact_JobStateLog[job_id]),
+        Dim_WorkshopState[is_rework_state] = TRUE()
+    )
+VAR TotalJobs = DISTINCTCOUNT(Fact_JobStateLog[job_id])
+RETURN
+DIVIDE(ReworkJobs, TotalJobs, 0)
+```
+
+### First Time Right %
+```dax
+First Time Right % = 
+1 - [Rework Rate]
+```
+
+### QA Pass Rate
+```dax
+QA Pass Rate = 
+VAR PassedQA = 
+    CALCULATE(
+        DISTINCTCOUNT(Fact_JobStateLog[job_id]),
+        Dim_WorkshopState[state_code] = "QA_TEST",
+        CALCULATE(
+            SELECTEDVALUE(Dim_WorkshopState[state_code]),
+            NEXTROW(Fact_JobStateLog)
+        ) = "DISPATCH"
+    )
+VAR TotalQA = 
+    CALCULATE(
+        DISTINCTCOUNT(Fact_JobStateLog[job_id]),
+        Dim_WorkshopState[state_code] = "QA_TEST"
+    )
+RETURN
+DIVIDE(PassedQA, TotalQA, 0)
+```
+
+### QA Failure Rate
+```dax
+QA Failure Rate = 
+1 - [QA Pass Rate]
+```
+
+### Repeat Failure Rate
+```dax
+Repeat Failure Rate = 
+VAR RepeatFailures = 
+    CALCULATE(
+        COUNT(Fact_FailureEvent[failure_id]),
+        Fact_FailureEvent[is_repeat_failure] = TRUE()
+    )
+VAR TotalFailures = COUNT(Fact_FailureEvent[failure_id])
+RETURN
+DIVIDE(RepeatFailures, TotalFailures, 0)
+```
+
+### Rework Jobs Count
+```dax
+Rework Jobs = 
+CALCULATE(
+    DISTINCTCOUNT(Fact_JobStateLog[job_id]),
+    Dim_WorkshopState[is_rework_state] = TRUE()
+)
+```
+
+### Avg Rework Cycles
+```dax
+Avg Rework Cycles = 
+AVERAGEX(
+    VALUES(Dim_Job[job_id]),
+    CALCULATE(
+        COUNTROWS(Fact_JobStateLog),
+        Dim_WorkshopState[is_rework_state] = TRUE()
+    )
+)
+```
+
+### Jobs with Multiple Reworks
+```dax
+Jobs Multiple Reworks = 
+CALCULATE(
+    DISTINCTCOUNT(Fact_JobStateLog[job_id]),
+    CALCULATE(
+        COUNTROWS(Fact_JobStateLog),
+        Dim_WorkshopState[is_rework_state] = TRUE()
+    ) > 1
+)
+```
+
+### Rework by Root Cause
+```dax
+Rework - Parts Quality = 
+CALCULATE(
+    [Rework Jobs],
+    Fact_JobStateLog[rework_reason] = "Parts Quality"
+)
+```
+
+### Scrap Rate
+```dax
+Scrap Rate = 
+VAR ScrappedParts = 
+    CALCULATE(
+        SUM(Fact_Inventory[quantity]),
+        Fact_Inventory[movement_type] = "Scrap"
+    )
+VAR TotalParts = SUM(Fact_Inventory[quantity])
+RETURN
+DIVIDE(ScrappedParts, TotalParts, 0)
+```
+
+---
+
+## 4. COST & FINANCIAL METRICS
+
+### Total Maintenance Cost
+```dax
+Total Maintenance Cost = 
+SUM(Fact_JobCost[actual_cost])
+```
+
+### Budgeted Cost
+```dax
+Budgeted Cost = 
+SUM(Fact_JobCost[budgeted_cost])
+```
+
+### Cost Variance (CV)
+```dax
+Cost Variance = 
+[Budgeted Cost] - [Total Maintenance Cost]
+```
+
+### Cost Variance %
+```dax
+Cost Variance % = 
+DIVIDE(
+    [Cost Variance],
+    [Budgeted Cost],
+    0
+)
+```
+
+### Labor Cost
+```dax
+Labor Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    Fact_JobCost[cost_category] = "Labor"
+)
+```
+
+### Material Cost
+```dax
+Material Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    Fact_JobCost[cost_category] = "Material"
+)
+```
+
+### Vendor Cost
+```dax
+Vendor Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    Fact_JobCost[cost_category] = "Vendor"
+)
+```
+
+### Overhead Cost
+```dax
+Overhead Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    Fact_JobCost[cost_category] = "Overhead"
+)
+```
+
+### Cost per Job
+```dax
+Cost per Job = 
+DIVIDE(
+    [Total Maintenance Cost],
+    DISTINCTCOUNT(Fact_JobCost[job_id]),
+    BLANK()
+)
+```
+
+### Cost per Hour (Asset)
+```dax
+Cost per Operating Hour = 
+VAR TotalCost = [Total Maintenance Cost]
+VAR TotalHours = SUM(Dim_Asset[current_operating_hours])
+RETURN
+DIVIDE(TotalCost, TotalHours, BLANK())
+```
+
+### Rework Cost
+```dax
+Rework Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    Dim_WorkshopState[is_rework_state] = TRUE()
+)
+```
+
+### Cost Leakage %
+```dax
+Cost Leakage % = 
+DIVIDE(
+    [Rework Cost],
+    [Total Maintenance Cost],
+    0
+)
+```
+
+### Emergency Parts Cost
+```dax
+Emergency Parts Cost = 
+CALCULATE(
+    [Material Cost],
+    Fact_Inventory[movement_type] = "Emergency"
+)
+```
+
+### Expedited Shipping Cost
+```dax
+Expedited Shipping = 
+CALCULATE(
+    SUM(Fact_JobCost[actual_cost]),
+    Fact_JobCost[cost_type] = "Expedited Shipping"
+)
+```
+
+### Labor Variance
+```dax
+Labor Variance = 
+VAR BudgetedLabor = 
+    CALCULATE(
+        [Budgeted Cost],
+        Fact_JobCost[cost_category] = "Labor"
+    )
+VAR ActualLabor = [Labor Cost]
+RETURN
+BudgetedLabor - ActualLabor
+```
+
+### Material Variance
+```dax
+Material Variance = 
+VAR BudgetedMaterial = 
+    CALCULATE(
+        [Budgeted Cost],
+        Fact_JobCost[cost_category] = "Material"
+    )
+VAR ActualMaterial = [Material Cost]
+RETURN
+BudgetedMaterial - ActualMaterial
+```
+
+### Cost per State
+```dax
+Cost per State = 
+CALCULATE(
+    [Total Maintenance Cost],
+    USERELATIONSHIP(Fact_JobCost[state_id], Dim_WorkshopState[state_id])
+)
+```
+
+### Top Cost Driver (Component)
+```dax
+Top Cost Component = 
+TOPN(
+    1,
+    SUMMARIZE(
+        Fact_JobCost,
+        Dim_Component[component_name],
+        "Cost", [Total Maintenance Cost]
+    ),
+    [Cost],
+    DESC
+)
+```
+
+### Earned Value (EV)
+```dax
+Earned Value = 
+VAR CompletedWork = 
+    CALCULATE(
+        [Budgeted Cost],
+        Dim_WorkshopState[is_terminal] = TRUE()
+    )
+RETURN
+CompletedWork
+```
+
+### Schedule Performance Index (SPI)
+```dax
+SPI = 
+DIVIDE(
+    [Earned Value],
+    [Budgeted Cost],
+    BLANK()
+)
+```
+
+### Cost Performance Index (CPI)
+```dax
+CPI = 
+DIVIDE(
+    [Earned Value],
+    [Total Maintenance Cost],
+    BLANK()
+)
+```
+
+---
+
+## 5. RELIABILITY & FAILURE METRICS
+
+### MTBF (Mean Time Between Failures)
+```dax
+MTBF = 
+VAR TotalOperatingHours = SUM(Dim_Asset[current_operating_hours])
+VAR FailureCount = COUNT(Fact_FailureEvent[failure_id])
+RETURN
+DIVIDE(TotalOperatingHours, FailureCount, BLANK())
+```
+
+### MTTF (Mean Time To Failure)
+```dax
+MTTF = 
+AVERAGE(Fact_FailureEvent[operating_hours_at_failure])
+```
+
+### Failure Frequency
+```dax
+Failure Frequency = 
+COUNT(Fact_FailureEvent[failure_id])
+```
+
+### Failures per 1000 Hours
+```dax
+Failures per 1000 Hours = 
+VAR Failures = [Failure Frequency]
+VAR Hours = SUM(Dim_Asset[current_operating_hours])
+RETURN
+DIVIDE(Failures * 1000, Hours, BLANK())
+```
+
+### Critical Failure Count
+```dax
+Critical Failures = 
+CALCULATE(
+    COUNT(Fact_FailureEvent[failure_id]),
+    Fact_FailureEvent[severity] = "Critical"
+)
+```
+
+### Critical Failure %
+```dax
+Critical Failure % = 
+DIVIDE(
+    [Critical Failures],
+    [Failure Frequency],
+    0
+)
+```
+
+### Asset Reliability Score
+```dax
+Reliability Score = 
+VAR Score = 
+    100 * (1 - DIVIDE([Failure Frequency], 
+                      SUM(Dim_Asset[current_operating_hours]) / 1000, 
+                      0))
+RETURN
+MAX(0, MIN(100, Score))
+```
+
+### Fleet Availability %
+```dax
+Fleet Availability = 
+VAR TotalAssets = DISTINCTCOUNT(Dim_Asset[asset_id])
+VAR DownAssets = 
+    CALCULATE(
+        DISTINCTCOUNT(Dim_Job[asset_id]),
+        Dim_Job[job_status] <> "DISPATCHED"
+    )
+RETURN
+DIVIDE(TotalAssets - DownAssets, TotalAssets, 0)
+```
+
+### Unplanned Downtime Hours
+```dax
+Unplanned Downtime = 
+CALCULATE(
+    SUM(Fact_JobStateLog[state_hours]),
+    Dim_Job[job_type] = "Breakdown"
+)
+```
+
+### Planned Downtime Hours
+```dax
+Planned Downtime = 
+CALCULATE(
+    SUM(Fact_JobStateLog[state_hours]),
+    Dim_Job[job_type] IN {"PM", "Inspection", "Overhaul"}
+)
+```
+
+### Top Failing System
+```dax
+Top Failing System = 
+TOPN(
+    1,
+    SUMMARIZE(
+        Fact_FailureEvent,
+        Dim_Component[assembly_name],
+        "Failures", [Failure Frequency]
+    ),
+    [Failures],
+    DESC
+)
+```
+
+### Infant Mortality Rate
+```dax
+Infant Mortality = 
+VAR EarlyFailures = 
+    CALCULATE(
+        COUNT(Fact_FailureEvent[failure_id]),
+        Fact_FailureEvent[operating_hours_at_failure] < 500
+    )
+RETURN
+DIVIDE(EarlyFailures, [Failure Frequency], 0)
+```
+
+### Wear-out Failure Rate
+```dax
+Wearout Failures = 
+VAR LateFailures = 
+    CALCULATE(
+        COUNT(Fact_FailureEvent[failure_id]),
+        Fact_FailureEvent[operating_hours_at_failure] > 5000
+    )
+RETURN
+DIVIDE(LateFailures, [Failure Frequency], 0)
+```
+
+### Failure Prediction Confidence
+```dax
+Prediction Confidence = 
+// Placeholder for ML model score
+AVERAGE(Fact_FailureEvent[predicted_failure_probability])
+```
+
+---
+
+## 6. RESOURCE UTILIZATION METRICS
+
+### Bay Utilization %
+```dax
+Bay Utilization = 
+VAR TotalCapacity = 
+    SUM(Dim_Bay[capacity_hours_per_day]) * 
+    COUNTROWS(FILTER(Dim_Date, Dim_Date[is_weekend] = FALSE()))
+VAR UsedHours = SUM(Fact_JobStateLog[labor_hours_logged])
+RETURN
+DIVIDE(UsedHours, TotalCapacity, 0)
+```
+
+### Technician Utilization %
+```dax
+Technician Utilization = 
+VAR AvailableHours = 
+    COUNTROWS(FILTER(Dim_Employee, Dim_Employee[is_active] = TRUE())) * 
+    8 * 
+    COUNTROWS(FILTER(Dim_Date, Dim_Date[is_weekend] = FALSE()))
+VAR WorkedHours = SUM(Fact_JobStateLog[labor_hours_logged])
+RETURN
+DIVIDE(WorkedHours, AvailableHours, 0)
+```
+
+### Idle Bay Hours
+```dax
+Idle Bay Hours = 
+VAR Capacity = 
+    SUM(Dim_Bay[capacity_hours_per_day]) * 
+    COUNTROWS(FILTER(Dim_Date, Dim_Date[is_weekend] = FALSE()))
+VAR Used = SUM(Fact_JobStateLog[labor_hours_logged])
+RETURN
+Capacity - Used
+```
+
+### Average Technicians per Job
+```dax
+Avg Technicians per Job = 
+AVERAGEX(
+    VALUES(Dim_Job[job_id]),
+    CALCULATE(DISTINCTCOUNT(Fact_JobStateLog[employee_id]))
+)
+```
+
+### Labor Hours Logged
+```dax
+Labor Hours = 
+SUM(Fact_JobStateLog[labor_hours_logged])
+```
+
+### Labor Hours vs Standard
+```dax
+Labor Variance Hours = 
+VAR Actual = [Labor Hours]
+VAR Standard = SUM(Fact_JobStateLog[standard_hours])
+RETURN
+Actual - Standard
+```
+
+### Overtime Hours
+```dax
+Overtime Hours = 
+CALCULATE(
+    [Labor Hours],
+    Fact_JobStateLog[is_overtime] = TRUE()
+)
+```
+
+### Overtime %
+```dax
+Overtime % = 
+DIVIDE(
+    [Overtime Hours],
+    [Labor Hours],
+    0
+)
+```
+
+### Weekend Work Hours
+```dax
+Weekend Hours = 
+CALCULATE(
+    [Labor Hours],
+    Dim_Date[is_weekend] = TRUE()
+)
+```
+
+### Top Utilized Bay
+```dax
+Top Bay = 
+TOPN(
+    1,
+    SUMMARIZE(
+        Fact_JobStateLog,
+        Dim_Bay[bay_name],
+        "Utilization", [Bay Utilization]
+    ),
+    [Utilization],
+    DESC
+)
+```
+
+### Under-Utilized Bays
+```dax
+Under-Utilized Bays = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_Bay[bay_id]),
+    [Bay Utilization] < 0.60
+)
+```
+
+---
+
+## 7. INVENTORY & PARTS METRICS
+
+### Parts Wait Time
+```dax
+Parts Wait Time = 
+CALCULATE(
+    [Avg Time per State],
+    Dim_WorkshopState[state_code] = "PROCUREMENT"
+)
+```
+
+### Stock Value
+```dax
+Stock Value = 
+SUMX(
+    Dim_SKU,
+    Dim_SKU[current_stock_qty] * Dim_SKU[unit_cost]
+)
+```
+
+### Stock Turnover Ratio
+```dax
+Stock Turnover = 
+DIVIDE(
+    [Material Cost],
+    [Stock Value],
+    BLANK()
+)
+```
+
+### Parts Availability %
+```dax
+Parts Availability = 
+VAR RequestedParts = 
+    CALCULATE(
+        COUNT(Fact_Inventory[transaction_id]),
+        Fact_Inventory[movement_type] = "Request"
+    )
+VAR IssuedParts = 
+    CALCULATE(
+        COUNT(Fact_Inventory[transaction_id]),
+        Fact_Inventory[movement_type] = "Issue"
+    )
+RETURN
+DIVIDE(IssuedParts, RequestedParts, 0)
+```
+
+### Stockout Count
+```dax
+Stockouts = 
+CALCULATE(
+    DISTINCTCOUNT(Fact_Inventory[sku_id]),
+    Dim_SKU[current_stock_qty] = 0,
+    Dim_SKU[min_stock_level] > 0
+)
+```
+
+### Below Min Stock
+```dax
+Below Min Stock = 
+CALCULATE(
+    DISTINCTCOUNT(Dim_SKU[sku_id]),
+    Dim_SKU[current_stock_qty] < Dim_SKU[min_stock_level]
+)
+```
+
+### Excess Stock Value
+```dax
+Excess Stock Value = 
+SUMX(
+    FILTER(
+        Dim_SKU,
+        Dim_SKU[current_stock_qty] > Dim_SKU[max_stock_level]
+    ),
+    (Dim_SKU[current_stock_qty] - Dim_SKU[max_stock_level]) * 
+    Dim_SKU[unit_cost]
+)
+```
+
+### Dead Stock
+```dax
+Dead Stock = 
+CALCULATE(
+    [Stock Value],
+    Fact_Inventory[last_movement_date] < TODAY() - 365
+)
+```
+
+### Inventory Turnover Days
+```dax
+Inventory Days = 
+DIVIDE(
+    365,
+    [Stock Turnover],
+    BLANK()
+)
+```
+
+### Parts per Job
+```dax
+Parts per Job = 
+DIVIDE(
+    SUM(Fact_Inventory[quantity]),
+    DISTINCTCOUNT(Fact_Inventory[job_id]),
+    BLANK()
+)
+```
+
+### Vendor Lead Time Avg
+```dax
+Avg Vendor Lead Time = 
+AVERAGE(Dim_SKU[lead_time_days])
+```
+
+---
+
+## 8. TIME INTELLIGENCE MEASURES
+
+### MTD (Month to Date)
+```dax
+MTD Maintenance Cost = 
+TOTALMTD(
+    [Total Maintenance Cost],
+    Dim_Date[full_date]
+)
+```
+
+### YTD (Year to Date)
+```dax
+YTD Maintenance Cost = 
+TOTALYTD(
+    [Total Maintenance Cost],
+    Dim_Date[full_date]
+)
+```
+
+### Previous Month
+```dax
+PM Maintenance Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    DATEADD(Dim_Date[full_date], -1, MONTH)
+)
+```
+
+### Previous Year
+```dax
+PY Maintenance Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    SAMEPERIODLASTYEAR(Dim_Date[full_date])
+)
+```
+
+### Month over Month Growth
+```dax
+MoM Growth = 
+VAR CurrentMonth = [Total Maintenance Cost]
+VAR PreviousMonth = [PM Maintenance Cost]
+RETURN
+DIVIDE(
+    CurrentMonth - PreviousMonth,
+    PreviousMonth,
+    BLANK()
+)
+```
+
+### Year over Year Growth
+```dax
+YoY Growth = 
+VAR CurrentYear = [Total Maintenance Cost]
+VAR PreviousYear = [PY Maintenance Cost]
+RETURN
+DIVIDE(
+    CurrentYear - PreviousYear,
+    PreviousYear,
+    BLANK()
+)
+```
+
+### Rolling 3 Month Average
+```dax
+Rolling 3M Avg = 
+CALCULATE(
+    [Total Maintenance Cost],
+    DATESINPERIOD(
+        Dim_Date[full_date],
+        LASTDATE(Dim_Date[full_date]),
+        -3,
+        MONTH
+    )
+) / 3
+```
+
+### Rolling 12 Month Total
+```dax
+Rolling 12M Total = 
+CALCULATE(
+    [Total Maintenance Cost],
+    DATESINPERIOD(
+        Dim_Date[full_date],
+        LASTDATE(Dim_Date[full_date]),
+        -12,
+        MONTH
+    )
+)
+```
+
+### Quarter to Date
+```dax
+QTD Maintenance Cost = 
+TOTALQTD(
+    [Total Maintenance Cost],
+    Dim_Date[full_date]
+)
+```
+
+### Fiscal YTD
+```dax
+Fiscal YTD Cost = 
+CALCULATE(
+    [Total Maintenance Cost],
+    DATESYTD(Dim_Date[full_date], "6/30")  // If fiscal year ends June 30
+)
+```
+
+---
+
+## 9. CONDITIONAL FORMATTING HELPERS
+
+### State Color Code
+```dax
+State Color = 
+VAR DaysInState = [Time in Current State]
+RETURN
+SWITCH(
+    TRUE(),
+    DaysInState > 3, "#D32F2F",      // Red - Critical
+    DaysInState > 2, "#F57C00",      // Orange - Warning
+    DaysInState > 1, "#FBC02D",      // Yellow - Attention
+    "#388E3C"                         // Green - Normal
+)
+```
+
+### TAT Status Icon
+```dax
+TAT Status = 
+VAR ActualTAT = [Total TAT]
+VAR TargetTAT = [Target TAT]
+RETURN
+SWITCH(
+    TRUE(),
+    ActualTAT <= TargetTAT, "✓",                    // On time
+    ActualTAT <= TargetTAT * 1.1, "⚠",             // Slightly late
+    "✗"                                             // Significantly late
+)
+```
+
+### Cost Status Color
+```dax
+Cost Status Color = 
+VAR Variance = [Cost Variance %]
+RETURN
+SWITCH(
+    TRUE(),
+    Variance >= 0, "#4CAF50",            // Green - Under budget
+    Variance >= -0.1, "#FFC107",         // Amber - Slightly over
+    "#F44336"                             // Red - Significantly over
+)
+```
+
+### Priority Color
+```dax
+Priority Color = 
+SWITCH(
+    SELECTEDVALUE(Dim_Job[priority]),
+    "Emergency", "#D32F2F",
+    "High", "#F57C00",
+    "Normal", "#388E3C",
+    "#9E9E9E"
+)
+```
+
+### Trend Arrow
+```dax
+Trend Arrow = 
+VAR CurrentValue = [Total Maintenance Cost]
+VAR PreviousValue = [PM Maintenance Cost]
+VAR Change = CurrentValue - PreviousValue
+RETURN
+SWITCH(
+    TRUE(),
+    Change > 0, "▲",
+    Change < 0, "▼",
+    "→"
+)
+```
+
+### Health Score
+```dax
+Health Score = 
+VAR MTBF_Score = MIN([MTBF] / 3000, 1) * 40
+VAR TAT_Score = MIN([Target TAT] / [MTTR], 1) * 30
+VAR Cost_Score = MIN([Budgeted Cost] / [Total Maintenance Cost], 1) * 30
+RETURN
+(MTBF_Score + TAT_Score + Cost_Score)
+```
+
+### Health Score Color
+```dax
+Health Color = 
+VAR Score = [Health Score]
+RETURN
+SWITCH(
+    TRUE(),
+    Score >= 80, "#4CAF50",
+    Score >= 60, "#FFC107",
+    "#F44336"
+)
+```
+
+---
+
+## 10. ADVANCED ANALYTICS MEASURES
+
+### Failure Prediction Score
+```dax
+Failure Risk Score = 
+// Simplified predictive score based on multiple factors
+VAR HoursScore = 
+    DIVIDE(
+        SELECTEDVALUE(Dim_Asset[current_operating_hours]),
+        SELECTEDVALUE(Dim_Component[mtbf_hours]),
+        0
+    )
+VAR FailureHistoryScore = 
+    DIVIDE(
+        CALCULATE(
+            COUNT(Fact_FailureEvent[failure_id]),
+            Fact_FailureEvent[is_repeat_failure] = TRUE()
+        ),
+        10,
+        0
+    )
+VAR EnvironmentScore = 
+    SWITCH(
+        SELECTEDVALUE(Fact_FailureEvent[environmental_condition]),
+        "Harsh", 0.3,
+        "Moderate", 0.1,
+        0
+    )
+RETURN
+MIN(1, HoursScore + FailureHistoryScore + EnvironmentScore)
+```
+
+### Capacity Forecast
+```dax
+Capacity Forecast = 
+// Simple linear regression forecast
+VAR HistoricalAvg = 
+    CALCULATE(
+        AVERAGE(Fact_JobStateLog[state_hours]),
+        DATESINPERIOD(
+            Dim_Date[full_date],
+            TODAY(),
+            -90,
+            DAY
+        )
+    )
+VAR TrendFactor = 1.05  // 5% growth assumption
+RETURN
+HistoricalAvg * TrendFactor
+```
+
+### Bottleneck Severity Score
+```dax
+Bottleneck Score = 
+VAR StateHours = [Avg Time per State]
+VAR SLAHours = SELECTEDVALUE(Dim_WorkshopState[sla_hours])
+VAR JobCount = [Jobs in Current State]
+RETURN
+(StateHours / SLAHours) * LOG(JobCount + 1)
+```
+
+### Cost Efficiency Index
+```dax
+Cost Efficiency = 
+VAR CostPerDay = 
+    DIVIDE(
+        [Total Maintenance Cost],
+        [Total TAT],
+        BLANK()
+    )
+VAR IndustryBenchmark = 5000  // Example benchmark
+RETURN
+DIVIDE(IndustryBenchmark, CostPerDay, BLANK())
+```
+
+### Pareto 80/20 Marker
+```dax
+Pareto Cumulative % = 
+VAR CurrentRow = 
+    SUMX(
+        FILTER(
+            ALL(Dim_Component),
+            [Failure Frequency] >= 
+            EARLIER([Failure Frequency])
+        ),
+        [Failure Frequency]
+    )
+VAR TotalFailures = 
+    CALCULATE(
+        [Failure Frequency],
+        ALL(Dim_Component)
+    )
+RETURN
+DIVIDE(CurrentRow, TotalFailures, 0)
+```
+
+### Statistical Control Limits
+```dax
+Upper Control Limit = 
+VAR Avg = [Avg Time per State]
+VAR StdDev = 
+    STDEV.P(Fact_JobStateLog[state_hours])
+RETURN
+Avg + (3 * StdDev)
+```
+
+```dax
+Lower Control Limit = 
+VAR Avg = [Avg Time per State]
+VAR StdDev = 
+    STDEV.P(Fact_JobStateLog[state_hours])
+RETURN
+MAX(0, Avg - (3 * StdDev))
+```
+
+### Workload Balance Score
+```dax
+Workload Balance = 
+// Coefficient of Variation across bays
+VAR AvgUtilization = 
+    AVERAGEX(
+        VALUES(Dim_Bay[bay_id]),
+        [Bay Utilization]
+    )
+VAR StdDevUtilization = 
+    STDEVX.P(
+        VALUES(Dim_Bay[bay_id]),
+        [Bay Utilization]
+    )
+RETURN
+1 - DIVIDE(StdDevUtilization, AvgUtilization, 0)
+```
+
+---
+
+## USAGE NOTES
+
+### Performance Optimization
+- Use variables (VAR) to avoid recalculation
+- Filter before aggregating
+- Use SELECTEDVALUE() for single value contexts
+- Avoid calculated columns for large fact tables
+
+### Testing Measures
+- Always test against SQL queries
+- Validate edge cases (zero division, nulls)
+- Check performance with DAX Studio
+- Document complex logic
+
+### Measure Organization
+- Use display folders in Power BI
+- Prefix related measures (e.g., "TAT - Average", "TAT - Variance")
+- Hide intermediate calculation measures
+- Create a dedicated measures table
+
+### Maintenance
+- Review and update quarterly
+- Remove unused measures
+- Document business logic changes
+- Version control PBIX files
+
+---
+
+*End of DAX Measures Library*
+*Version 1.0 - February 2026*

@@ -1,0 +1,27 @@
+# Workshop Control Tower - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core Framework
+streamlit==1.29.0
+
+# Database
+mysql-connector-python==8.2.0
+SQLAlchemy==2.0.23
+PyMySQL==1.1.0
+
+# Data Processing
+pandas==2.1.4
+numpy==1.26.2
+
+# Visualization
+plotly==5.18.0
+
+# Statistical Analysis
+scipy==1.11.4
+
+# Utilities
+python-dateutil==2.8.2
+pytz==2023.3
+
+# Environment Management
+python-dotenv==1.0.0
